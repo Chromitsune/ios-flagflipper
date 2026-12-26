@@ -36,6 +36,148 @@ struct FlagRecord: Identifiable {
   }
 }
 
+struct FlagPresetEntry: Hashable {
+  let domain: String
+  let name: String
+  let enabled: Bool
+
+  var id: FlagID { FlagID(domain: domain, name: name) }
+}
+
+enum FlagPresetCategory: String, CaseIterable {
+  case solarium = "Solarium Tests"
+  case ui = "UI Experiments"
+  case legacy = "Legacy UI"
+}
+
+enum FlagPresetRisk: String {
+  case verified = "Verified"
+  case test = "Test"
+  case experimental = "Experimental"
+  case caution = "Caution"
+}
+
+struct FlagPreset: Identifiable {
+  let id: String
+  let title: String
+  let summary: String
+  let category: FlagPresetCategory
+  let risk: FlagPresetRisk
+  let entries: [FlagPresetEntry]
+
+  static let catalog: [FlagPreset] = [
+    FlagPreset(
+      id: "swiftui-solarium-only",
+      title: "SwiftUI Solarium Only",
+      summary:
+        "Force-off only SwiftUI/Solarium, the iOS 26 master Liquid Glass switch, to see how much of the old look comes from SwiftUI alone.",
+      category: .solarium,
+      risk: .test,
+      entries: [
+        FlagPresetEntry(domain: "SwiftUI", name: "Solarium", enabled: false)
+      ]),
+    FlagPreset(
+      id: "solarium-companions",
+      title: "Solarium Companion Trio",
+      summary:
+        "Force-off AppleMediaServices/Solarium, CoreCDP/SolariumV2, and Mail/SolariumSearch — the trio that visibly changed notification chrome.",
+      category: .solarium,
+      risk: .test,
+      entries: [
+        FlagPresetEntry(domain: "AppleMediaServices", name: "Solarium", enabled: false),
+        FlagPresetEntry(domain: "CoreCDP", name: "SolariumV2", enabled: false),
+        FlagPresetEntry(domain: "Mail", name: "SolariumSearch", enabled: false),
+      ]),
+    FlagPreset(
+      id: "solarium-core",
+      title: "Solarium Off — Verified Combo",
+      summary:
+        "The four Solarium overrides already proven to boot into the iOS 18-style UI on iOS 27.2.1. Forces SwiftUI, AppleMediaServices, CoreCDP, and Mail Solarium flags off.",
+      category: .solarium,
+      risk: .verified,
+      entries: [
+        FlagPresetEntry(domain: "SwiftUI", name: "Solarium", enabled: false),
+        FlagPresetEntry(domain: "AppleMediaServices", name: "Solarium", enabled: false),
+        FlagPresetEntry(domain: "CoreCDP", name: "SolariumV2", enabled: false),
+        FlagPresetEntry(domain: "Mail", name: "SolariumSearch", enabled: false),
+      ]),
+    FlagPreset(
+      id: "solarium-full",
+      title: "Liquid Glass — Full Off",
+      summary:
+        "All known Solarium/Liquid Glass switches from the community iOS 18 UI set. Includes the verified combo plus SpringBoard, IconServices, DocumentCamera, Photos, and Sharing.",
+      category: .solarium,
+      risk: .caution,
+      entries: [
+        FlagPresetEntry(domain: "SwiftUI", name: "Solarium", enabled: false),
+        FlagPresetEntry(domain: "AppleMediaServices", name: "Solarium", enabled: false),
+        FlagPresetEntry(domain: "CoreCDP", name: "SolariumV2", enabled: false),
+        FlagPresetEntry(domain: "Mail", name: "SolariumSearch", enabled: false),
+        FlagPresetEntry(domain: "SpringBoard", name: "SolariumElasticHUD", enabled: false),
+        FlagPresetEntry(domain: "IconServices", name: "EnhancedGlass", enabled: false),
+        FlagPresetEntry(domain: "IconServices", name: "SolariumCornerRadius", enabled: false),
+        FlagPresetEntry(domain: "DocumentCamera", name: "CaptureLiquidGlass", enabled: false),
+        FlagPresetEntry(domain: "Photos", name: "SolariumGridMagicPocket", enabled: false),
+        FlagPresetEntry(domain: "Sharing", name: "ShareSheetSolarium", enabled: false),
+      ]),
+    FlagPreset(
+      id: "ios27-fun-extras",
+      title: "iOS 27 Fun Extras",
+      summary:
+        "Force-on Posters/Duvet, SpringBoard/SwiftUITimeAnimation, and Music/phoenix: wallpaper Done returns to the Lock Screen, animated clock, and Stories-style track previews.",
+      category: .ui,
+      risk: .experimental,
+      entries: [
+        FlagPresetEntry(domain: "Posters", name: "Duvet", enabled: true),
+        FlagPresetEntry(domain: "SpringBoard", name: "SwiftUITimeAnimation", enabled: true),
+        FlagPresetEntry(domain: "Music", name: "phoenix", enabled: true),
+      ]),
+    FlagPreset(
+      id: "classic-photos",
+      title: "Classic Photos UI",
+      summary:
+        "Force-off Photos/Lemonade to test the older Photos interface. It may do nothing or glitch Photos on iOS 27.",
+      category: .ui,
+      risk: .experimental,
+      entries: [
+        FlagPresetEntry(domain: "Photos", name: "Lemonade", enabled: false)
+      ]),
+    FlagPreset(
+      id: "corner-pocket",
+      title: "Notification Morph (CornerPocket)",
+      summary:
+        "Force-on SpringBoard/CornerPocket to test the Notification Center morph out of the status-bar clock. It may require the new Siri Spotlight UI and can destabilize SpringBoard.",
+      category: .ui,
+      risk: .caution,
+      entries: [
+        FlagPresetEntry(domain: "SpringBoard", name: "CornerPocket", enabled: true)
+      ]),
+    FlagPreset(
+      id: "legacy-extras",
+      title: "iOS 18 Legacy Extras",
+      summary:
+        "Force-enables the legacy UI switches bundled with the community iOS 18 Global.plist (AppKit, Messages, Siri UI, SpringBoard, and more).",
+      category: .legacy,
+      risk: .experimental,
+      entries: [
+        FlagPresetEntry(domain: "AppKit", name: "Glade", enabled: true),
+        FlagPresetEntry(domain: "InCallService", name: "CleethorpesEnabled", enabled: true),
+        FlagPresetEntry(domain: "Kettle", name: "SensitiveUI", enabled: true),
+        FlagPresetEntry(domain: "Messages", name: "gp", enabled: true),
+        FlagPresetEntry(domain: "Messages", name: "i", enabled: true),
+        FlagPresetEntry(domain: "Messages", name: "m", enabled: true),
+        FlagPresetEntry(domain: "Messages", name: "p", enabled: true),
+        FlagPresetEntry(domain: "SiriUI", name: "Pym", enabled: true),
+        FlagPresetEntry(domain: "SpringBoard", name: "Avocado", enabled: true),
+        FlagPresetEntry(domain: "SpringBoard", name: "Dewey", enabled: true),
+        FlagPresetEntry(domain: "SpringBoard", name: "FluidAutoPiPForHomeButton", enabled: true),
+        FlagPresetEntry(domain: "SpringBoard", name: "Huey", enabled: true),
+        FlagPresetEntry(domain: "SpringBoard", name: "LoL", enabled: true),
+        FlagPresetEntry(domain: "SpringBoard", name: "PictureInPicture", enabled: true),
+      ]),
+  ]
+}
+
 enum FlagCatalog {
   typealias Definitions = [String: [String: [String: Any]]]
   static let systemDirectory = "/System/Library/FeatureFlags/Domain"

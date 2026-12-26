@@ -1,8 +1,65 @@
 import SwiftUI
 
+private enum PresetAction {
+  case apply
+  case revert
+}
+
+private struct PendingPreset: Identifiable {
+  let preset: FlagPreset
+  let action: PresetAction
+  var id: String { "\(preset.id)-\(action == .apply ? "apply" : "revert")" }
+}
+
 struct FlagFlipperView: View {
   @ObservedObject private var access = AccessController.shared
   @StateObject private var store = FlagStore()
+
+  var body: some View {
+    TabView {
+      NavigationStack {
+        FlagsView(store: store)
+      }
+      .tabItem {
+        Label("Flags", systemImage: "flag")
+      }
+
+      NavigationStack {
+        PresetsView(store: store)
+      }
+      .tabItem {
+        Label("Presets", systemImage: "sparkles")
+      }
+    }
+    .onAppear { store.refresh() }
+    .onChange(of: access.isReady) { _, ready in if ready { store.refresh() } }
+  }
+}
+
+private struct AccessStatusRows: View {
+  @ObservedObject private var access = AccessController.shared
+  @ObservedObject var store: FlagStore
+
+  var body: some View {
+    Text(store.message)
+      .font(.subheadline)
+      .foregroundStyle(.secondary)
+    if !access.isReady {
+      Button("Prepare Access") { access.prepare() }
+        .disabled(access.isWorking || !DeviceGate.isSupported)
+      if access.isWorking { ProgressView(value: access.progress) }
+      Text(access.message).font(.caption).foregroundStyle(.secondary)
+    }
+    if store.needsOwnershipRepair {
+      Button("Repair Directory Ownership") { store.repairOwnership() }
+        .disabled(!access.isReady)
+    }
+  }
+}
+
+private struct FlagsView: View {
+  @ObservedObject var store: FlagStore
+  @ObservedObject private var access = AccessController.shared
   @State private var search = ""
   @State private var changedOnly = false
   @State private var showingAddFlag = false
@@ -18,19 +75,7 @@ struct FlagFlipperView: View {
   var body: some View {
     List {
       Section {
-        Text(store.message)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
-        if !access.isReady {
-          Button("Prepare Access") { access.prepare() }
-            .disabled(access.isWorking || !DeviceGate.isSupported)
-          if access.isWorking { ProgressView(value: access.progress) }
-          Text(access.message).font(.caption).foregroundStyle(.secondary)
-        }
-        if store.needsOwnershipRepair {
-          Button("Repair Directory Ownership") { store.repairOwnership() }
-            .disabled(!access.isReady)
-        }
+        AccessStatusRows(store: store)
         Toggle("Show forced values only", isOn: $changedOnly)
       } header: {
         Text("FlagFlipper")
@@ -59,8 +104,6 @@ struct FlagFlipperView: View {
     .sheet(isPresented: $showingAddFlag) {
       AddCustomFlagView(store: store)
     }
-    .onAppear { store.refresh() }
-    .onChange(of: access.isReady) { _, ready in if ready { store.refresh() } }
   }
 
   @ViewBuilder
@@ -96,6 +139,158 @@ struct FlagFlipperView: View {
       .disabled(!access.isReady || store.isBusy || store.needsOwnershipRepair)
     }
     .padding(.vertical, 3)
+  }
+}
+
+private struct PresetsView: View {
+  @ObservedObject var store: FlagStore
+  @ObservedObject private var access = AccessController.shared
+  @State private var pendingPreset: PendingPreset?
+
+  private var overrides: [FlagID: OverrideState] {
+    var result: [FlagID: OverrideState] = [:]
+    for record in store.records { result[record.key] = record.override }
+    return result
+  }
+
+  var body: some View {
+    List {
+      Section {
+        AccessStatusRows(store: store)
+      } header: {
+        Text("Access")
+      } footer: {
+        Text("Apply one preset at a time and reboot. Revert removes only that preset's overrides. Search Solarium, Glass, or Legacy in the Flags tab to inspect related flags.")
+      }
+
+      ForEach(FlagPresetCategory.allCases, id: \.self) { category in
+        let presets = FlagPreset.catalog.filter { $0.category == category }
+        if !presets.isEmpty {
+          Section(category.rawValue) {
+            ForEach(presets) { preset in
+              presetRow(preset)
+            }
+          }
+        }
+      }
+    }
+    .navigationTitle("Presets")
+    .toolbar {
+      ToolbarItem(placement: .primaryAction) {
+        Button("Refresh", systemImage: "arrow.clockwise") { store.refresh() }
+      }
+    }
+    .confirmationDialog(
+      pendingPreset?.action == .apply
+        ? "Apply \(pendingPreset?.preset.title ?? "preset")?"
+        : "Revert \(pendingPreset?.preset.title ?? "preset")?",
+      isPresented: Binding(
+        get: { pendingPreset != nil },
+        set: { if !$0 { pendingPreset = nil } }),
+      titleVisibility: .visible,
+      presenting: pendingPreset
+    ) { pending in
+      if pending.action == .apply {
+        Button("Apply Preset", role: .destructive) {
+          store.applyPreset(pending.preset)
+          pendingPreset = nil
+        }
+      } else {
+        Button("Revert Preset", role: .destructive) {
+          store.revertPreset(pending.preset)
+          pendingPreset = nil
+        }
+      }
+      Button("Cancel", role: .cancel) { pendingPreset = nil }
+    } message: { pending in
+      if pending.action == .apply {
+        Text("This writes \(pending.preset.entries.count) flags at once. Keep a backup and expect some broken UI; a bad flag can boot-loop the device. You can undo it with Revert.")
+      } else {
+        Text("This removes only this preset's overrides and restores those flags to their system defaults. Other overrides are left alone.")
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func presetRow(_ preset: FlagPreset) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text(preset.title).font(.headline)
+        Spacer(minLength: 4)
+        Text(preset.risk.rawValue)
+          .font(.caption2.weight(.semibold))
+          .padding(.horizontal, 7)
+          .padding(.vertical, 2)
+          .background(riskColor(preset.risk).opacity(0.16), in: Capsule())
+          .foregroundStyle(riskColor(preset.risk))
+      }
+      Text(preset.summary).font(.caption).foregroundStyle(.secondary)
+      HStack(spacing: 10) {
+        Button("Apply") {
+          pendingPreset = PendingPreset(preset: preset, action: .apply)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        Button("Revert") {
+          pendingPreset = PendingPreset(preset: preset, action: .revert)
+        }
+        .controlSize(.small)
+        if store.isBusy { ProgressView().controlSize(.small) }
+        Spacer(minLength: 4)
+        Text(presetStatus(preset)).font(.caption2).foregroundStyle(.secondary)
+      }
+      .disabled(!access.isReady || store.isBusy || store.needsOwnershipRepair)
+      DisclosureGroup("Flags (\(preset.entries.count))") {
+        VStack(alignment: .leading, spacing: 8) {
+          ForEach(preset.entries, id: \.self) { entry in
+            HStack(alignment: .top, spacing: 8) {
+              Image(systemName: entryMatches(entry) ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(entryMatches(entry) ? .green : .secondary)
+                .font(.caption)
+                .padding(.top, 2)
+              VStack(alignment: .leading, spacing: 2) {
+                Text("\(entry.domain)/\(entry.name)")
+                  .font(.caption.monospaced())
+                  .textSelection(.enabled)
+                Text("Target: \(entry.enabled ? "Force On" : "Force Off") · Current: \(entryState(entry))")
+                  .font(.caption2)
+                  .foregroundStyle(.secondary)
+              }
+            }
+          }
+        }
+        .padding(.top, 4)
+      }
+      .font(.caption)
+    }
+    .padding(.vertical, 4)
+  }
+
+  private func presetStatus(_ preset: FlagPreset) -> String {
+    guard access.isReady else { return "Prepare access to inspect" }
+    let states = overrides
+    let matched = preset.entries.filter { entry in
+      states[entry.id] == (entry.enabled ? .on : .off)
+    }.count
+    return matched == preset.entries.count ? "Applied" : "\(matched)/\(preset.entries.count) set"
+  }
+
+  private func entryState(_ entry: FlagPresetEntry) -> String {
+    guard access.isReady else { return "Unread" }
+    return (overrides[entry.id] ?? .unread).label
+  }
+
+  private func entryMatches(_ entry: FlagPresetEntry) -> Bool {
+    overrides[entry.id] == (entry.enabled ? .on : .off)
+  }
+
+  private func riskColor(_ risk: FlagPresetRisk) -> Color {
+    switch risk {
+    case .verified: return .green
+    case .test: return .blue
+    case .experimental: return .orange
+    case .caution: return .red
+    }
   }
 }
 

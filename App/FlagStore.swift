@@ -137,6 +137,55 @@ final class FlagStore: ObservableObject {
     return true
   }
 
+  func applyPreset(_ preset: FlagPreset) {
+    writePreset(
+      preset,
+      changes: preset.entries.map {
+        FlagStorageChange(id: $0.id, enabled: $0.enabled)
+      })
+  }
+
+  func revertPreset(_ preset: FlagPreset) {
+    writePreset(
+      preset,
+      changes: preset.entries.map {
+        FlagStorageChange(id: $0.id, enabled: nil)
+      })
+  }
+
+  private func writePreset(_ preset: FlagPreset, changes: [FlagStorageChange]) {
+    guard !isBusy else { return }
+    guard AccessController.shared.isReady else {
+      message = "Prepare access before applying a preset."
+      return
+    }
+    guard !FlagStorage.hasOwnershipReceipts else {
+      message = "Repair directory ownership before applying a preset."
+      return
+    }
+    isBusy = true
+    message = "Writing \(preset.title)…"
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let result = Result { try FlagStorage.updateMany(changes) }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.isBusy = false
+        self.refresh()
+        switch result {
+        case .success(let summary):
+          if summary.changedFlags == 0 {
+            self.message = "\(preset.title): all flags already matched."
+          } else {
+            self.message =
+              "\(preset.title): \(summary.changedFlags) flag(s) in \(summary.changedDomains) domain(s) updated. Restart affected apps or reboot."
+          }
+        case .failure(let error):
+          self.message = "Preset failed: \(error.localizedDescription)"
+        }
+      }
+    }
+  }
+
   func repairOwnership() {
     guard !isBusy else { return }
     guard AccessController.shared.isReady else {

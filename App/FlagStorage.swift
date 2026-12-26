@@ -1,6 +1,16 @@
 import Darwin
 import Foundation
 
+struct FlagStorageChange {
+  let id: FlagID
+  let enabled: Bool?
+}
+
+struct FlagStorageBatchResult {
+  let changedFlags: Int
+  let changedDomains: Int
+}
+
 enum FlagStorage {
   static let preferences = "/private/var/preferences"
   static let featureDirectory = "\(preferences)/FeatureFlags"
@@ -233,5 +243,132 @@ enum FlagStorage {
         throw FlagError("Override readback differs for \(id.domain)")
       }
     }
+  }
+
+  static func updateMany(_ changes: [FlagStorageChange]) throws -> FlagStorageBatchResult {
+    guard DeviceGate.isSupported else {
+      throw FlagError("Device or flag is not admitted")
+    }
+    guard !hasOwnershipReceipts else {
+      throw FlagError("Repair ownership before changing a flag")
+    }
+    guard !changes.isEmpty else {
+      return FlagStorageBatchResult(changedFlags: 0, changedDomains: 0)
+    }
+    for change in changes {
+      guard FlagCatalog.validComponent(change.id.domain),
+        FlagCatalog.validFlagName(change.id.name)
+      else { throw FlagError("Device or flag is not admitted") }
+    }
+
+    var grouped: [String: [String: Bool?]] = [:]
+    for change in changes {
+      grouped[change.id.domain, default: [:]][change.id.name] = change.enabled
+    }
+
+    guard FFTerminusWriteSessionBegin() == 0 else {
+      throw FlagError("Could not start kernel write session: \(FFTerminusLastError())")
+    }
+    defer { _ = FFTerminusWriteSessionEnd() }
+    try ensureDirectories()
+
+    struct StagedWrite {
+      let target: String
+      let temporary: String
+      let data: Data
+    }
+    var stagedWrites: [StagedWrite] = []
+    var changedFlags = 0
+    var changedDomains = 0
+
+    do {
+      try withDirectoryOwner(domainDirectory) {
+        let directoryInfo = try requiredDirectory(domainDirectory)
+        for (domain, entries) in grouped.sorted(by: { $0.key < $1.key }) {
+          let target = "\(domainDirectory)/\(domain).plist"
+          let current = try readFile(target)
+          var dictionary = try current.map(FlagCatalog.parseDomain) ?? [:]
+          var domainChanges = 0
+          for (name, enabled) in entries.sorted(by: { $0.key < $1.key }) {
+            var fields = dictionary[name] ?? [:]
+            if let existing = fields["Enabled"], FlagCatalog.bool(existing) == nil {
+              throw FlagError("Existing Enabled value is not Boolean")
+            }
+            if let enabled {
+              if FlagCatalog.bool(fields["Enabled"]) == enabled { continue }
+              fields["Enabled"] = enabled
+            } else {
+              if fields["Enabled"] == nil { continue }
+              fields.removeValue(forKey: "Enabled")
+            }
+            if fields.isEmpty { dictionary.removeValue(forKey: name) }
+            else { dictionary[name] = fields }
+            domainChanges += 1
+          }
+          guard domainChanges > 0 else { continue }
+          guard PropertyListSerialization.propertyList(dictionary, isValidFor: .binary) else {
+            throw FlagError("Edited domain plist is invalid")
+          }
+          let staged = try PropertyListSerialization.data(
+            fromPropertyList: dictionary, format: .binary, options: 0)
+          guard staged != current else { continue }
+          let owner = try info(target, directory: false) ?? directoryInfo
+          let mode: mode_t = current == nil ? 0o644 : (owner.st_mode & 0o777)
+          guard mode & 0o444 != 0 else {
+            throw FlagError("Cannot verify a non-readable override file")
+          }
+          let temporary = "\(domainDirectory)/.\(domain).\(UUID().uuidString).tmp"
+          let fd = temporary.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600) }
+          guard fd >= 0 else { throw FlagError("Could not create staging file: errno \(errno)") }
+          var offset = 0
+          let writeResult = staged.withUnsafeBytes { bytes -> Bool in
+            guard let base = bytes.baseAddress else { return false }
+            while offset < bytes.count {
+              let amount = write(fd, base.advanced(by: offset), bytes.count - offset)
+              if amount <= 0 { return false }
+              offset += amount
+            }
+            return true
+          }
+          let finishResult = writeResult && fchmod(fd, mode) == 0 && fsync(fd) == 0
+          let closeResult = close(fd)
+          guard finishResult, closeResult == 0 else {
+            temporary.withCString { _ = unlink($0) }
+            throw FlagError("Could not finish staging file: errno \(errno)")
+          }
+          guard temporary.withCString({ FFFileSetOwner($0, owner.st_uid, owner.st_gid) == 0 }) else {
+            temporary.withCString { _ = unlink($0) }
+            throw FlagError("Could not preserve override file ownership\(ownerDetail())")
+          }
+          stagedWrites.append(StagedWrite(target: target, temporary: temporary, data: staged))
+          changedFlags += domainChanges
+          changedDomains += 1
+        }
+
+        for write in stagedWrites {
+          guard write.temporary.withCString({ source in
+            write.target.withCString { rename(source, $0) }
+          }) == 0 else {
+            throw FlagError("Could not replace override file: errno \(errno)")
+          }
+        }
+        let committed = stagedWrites
+        stagedWrites.removeAll()
+        let directoryFD = domainDirectory.withCString { open($0, O_RDONLY) }
+        if directoryFD >= 0 { _ = fsync(directoryFD); _ = close(directoryFD) }
+        for write in committed {
+          guard try readFile(write.target) == write.data else {
+            let name = (write.target as NSString).lastPathComponent
+            throw FlagError("Override readback differs for \(name)")
+          }
+        }
+      }
+    } catch {
+      for write in stagedWrites {
+        write.temporary.withCString { _ = unlink($0) }
+      }
+      throw error
+    }
+    return FlagStorageBatchResult(changedFlags: changedFlags, changedDomains: changedDomains)
   }
 }

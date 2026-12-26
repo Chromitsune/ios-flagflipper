@@ -1,5 +1,10 @@
 # FlagFlipper
 
+> **Community fork:** This repository is a fork of
+> [RomashkaTea/ios-flagflipper](https://github.com/RomashkaTea/ios-flagflipper),
+> extended with iOS 27.2.1 Terminus KRW reliability fixes and a dedicated
+> **Presets** tab for Solarium/Liquid Glass experiments.
+
 FlagFlipper gives you a searchable view of Apple's on-device feature flags. You
 can inspect the flags defined by iOS, see which ones have an override, and force
 an individual flag on or off without disturbing the rest of its domain.
@@ -38,6 +43,10 @@ Feature flags are private, undocumented, and sometimes unfinished.
   time.
 - Lets you **Add Flag** to create an override for a domain/flag that is not
   already in the catalog, with an initial Force On or Force Off value.
+- Includes a dedicated **Presets** tab with one-tap Apply/Revert for curated
+  Solarium/Liquid Glass test presets. Each preset shows its risk level, live
+  match status, and the exact flags it writes, and applies or reverts them in a
+  single batch.
 - Preserves unrelated flags and metadata in the same plist.
 
 ## How it works
@@ -66,6 +75,55 @@ Terminus to issue read-write sandbox extension tokens for `/` and
 tokens. Issued tokens are cached for the current boot so later launches do not
 run the kernel exploit again. The app must not be attached to a debugger during
 this step.
+
+The Terminus path is a kernel read/write (**KRW**) primitive. FlagFlipper only
+uses it for the ownership changes needed to write FeatureFlags plists, and
+tears the KRW session down as soon as the write finishes.
+
+### Restoring the iOS 18-style UI
+
+Apple's Liquid Glass code name is **Solarium**. On iOS 27 the clean iOS 26
+"disable Liquid Glass" switch is gone, but the community set of Solarium
+feature-flag overrides still cascades the system UI back toward the iOS 18
+design. The verified four-flag combo is:
+
+- `SwiftUI/Solarium` — Force Off
+- `AppleMediaServices/Solarium` — Force Off
+- `CoreCDP/SolariumV2` — Force Off
+- `Mail/SolariumSearch` — Force Off
+
+The **Presets** tab contains grouped test presets, each with a risk badge and
+an expandable list of target vs. current flag states:
+
+- **Solarium Tests** — *SwiftUI Solarium Only*, *Solarium Companion Trio*,
+  *Solarium Off — Verified Combo*, and *Liquid Glass — Full Off*. The first two
+  isolate the SwiftUI master switch from the companion flags so you can tell
+  which part changes notifications vs. the rest of the UI.
+- **UI Experiments** — *iOS 27 Fun Extras* (`Posters/Duvet`,
+  `SpringBoard/SwiftUITimeAnimation`, `Music/phoenix`), *Classic Photos UI*
+  (`Photos/Lemonade` off), and *Notification Morph (CornerPocket)*.
+- **Legacy UI** — *iOS 18 Legacy Extras*, the legacy switches from the
+  community `Global.plist` set.
+
+The four-flag *Verified Combo* is:
+
+- `SwiftUI/Solarium` — Force Off
+- `AppleMediaServices/Solarium` — Force Off
+- `CoreCDP/SolariumV2` — Force Off
+- `Mail/SolariumSearch` — Force Off
+
+The **Liquid Glass — Full Off** preset adds the rest of the known Solarium
+switches (`SpringBoard/SolariumElasticHUD`, `IconServices/EnhancedGlass`,
+`IconServices/SolariumCornerRadius`, `DocumentCamera/CaptureLiquidGlass`,
+`Photos/SolariumGridMagicPocket`, `Sharing/ShareSheetSolarium`). Apply presets
+one at a time and reboot.
+
+Expect mixed iOS 18/26/27 elements: the community set has historically caused
+blank Control Center tiles, solid dock/app library backgrounds, glitchy
+sliders, and occasional app crashes. That is why each preset has a **Revert**
+button; it removes only that preset's overrides, leaving other changes alone.
+A bad flag can still boot-loop the device, so keep a backup and Find My
+enabled.
 
 ### Writing an override
 
@@ -166,6 +224,27 @@ M-series iPads.
   refuse until reboot.
 - The vendored Terminus sources, licenses, and local changes are documented in
   `Vendor/Terminus/VENDORED.md`.
+
+## Fork notes
+
+This fork keeps the original project as `upstream`:
+
+```sh
+git remote add upstream https://github.com/RomashkaTea/ios-flagflipper.git
+git fetch upstream
+```
+
+To publish the fork, create it on GitHub and add your copy as `origin`:
+
+```sh
+git remote add origin git@github.com:<your-account>/ios-flagflipper.git
+git push -u origin main
+```
+
+Changes in this fork include the iOS 27.2.1 Terminus KRW fixes, the **Presets**
+tab and batch preset writer, and the preset flag catalog. Upstream FlagFlipper
+is by RomashkaTea; all original code and vendored components retain their
+licenses below.
 
 ## Repository layout
 

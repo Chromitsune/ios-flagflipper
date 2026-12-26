@@ -7,6 +7,7 @@
 #import <mach/mach_time.h>
 #import <stdlib.h>
 #import <string.h>
+#import <sys/sysctl.h>
 #import <unistd.h>
 
 extern char *sandbox_extension_issue_file(const char *extension_class,
@@ -174,12 +175,33 @@ static BOOL ClearLength(SandboxWalk *walk, uint64_t extension) {
     if (krw_kzero64(address) != KRWStatusOK) {
         return Fail(walk, @"length clear failed: %@", krw_last_error());
     }
+    // The zero program can finish its store after the load returns (seen as
+    // a stale readback on iPhone12,1/24B156), so a non-zero readback is
+    // retried after a pause, and the clear is issued once more.
     uint64_t check = ~0ULL;
-    if (!Read(walk, address, &check, sizeof check, "length readback")) return NO;
-    if (check != 0) {
-        return Fail(walk, @"length readback 0x%llx after clear", check);
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        if (!Read(walk, address, &check, sizeof check, "length readback")) {
+            return NO;
+        }
+        if (check == 0) return YES;
+        usleep(900 * 1000);
+        if (attempt != 1) continue;
+        // The native A13 zero carrier completes as a valid program, and its
+        // completion can publish a small parser value into the word it just
+        // cleared (iPhone12,1/24B156: 0x4447). The engine's buffer write has
+        // an exact-zero route for that case. It is only safe here without
+        // memory tagging, for the reason given above.
+        int tagging = 0;
+        size_t size = sizeof tagging;
+        sysctlbyname("hw.optional.arm.FEAT_MTE", &tagging, &size, NULL, 0);
+        const uint64_t zero = 0;
+        int status = tagging ? krw_kzero64(address) :
+            krw_kwritebuf(address, &zero, sizeof zero);
+        if (status != KRWStatusOK) {
+            return Fail(walk, @"length clear failed: %@", krw_last_error());
+        }
     }
-    return YES;
+    return Fail(walk, @"length readback 0x%llx after clear", check);
 }
 
 NSDictionary<NSString *, NSString *> *krw_sandbox_issue_tokens(

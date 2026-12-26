@@ -62,6 +62,33 @@ static NSString *const KRWCloneMLIRBase64 =
 
 static BOOL KRWNeedsLegacyMPSDialectVersion(void);
 
+// The ANE architecture of this device as aned names it: "h12" on A13, "h13"
+// on A14, and so on. The clone package must name the device's own
+// architecture, or the compiler service refuses it.
+static NSString *KRWCloneArchitecture(void) {
+    static NSString *architecture;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        architecture = @"h12";
+        Class info = NSClassFromString(@"_ANEDeviceInfo");
+        SEL subType = NSSelectorFromString(@"aneSubType");
+        if ([(id)info respondsToSelector:subType]) {
+            NSString *value = ((id (*)(id, SEL))objc_msgSend)(
+                (id)info, subType);
+            if ([value isKindOfClass:NSString.class] && value.length == 3 &&
+                [value.lowercaseString hasPrefix:@"h"]) {
+                architecture = value.lowercaseString;
+            }
+        }
+    });
+    return architecture;
+}
+
+static NSString *KRWCloneCarrierName(void) {
+    return [NSString stringWithFormat:@"carrier.%@.espresso.hwx",
+        KRWCloneArchitecture().uppercaseString];
+}
+
 static NSData *KRWH12CloneMLIR(void) {
     static NSData *mlir;
     static dispatch_once_t onceToken;
@@ -75,10 +102,13 @@ static NSData *KRWH12CloneMLIR(void) {
                                           range:NSMakeRange(0,
                                               retargeted.length)];
         if (decoded.length == 1917 && range.location != NSNotFound) {
-            const char replacement[] = "h12g";
+            NSData *replacement = [[KRWCloneArchitecture()
+                stringByAppendingString:@"g"]
+                dataUsingEncoding:NSASCIIStringEncoding];
+            if (replacement.length != oldArchitecture.length) return;
             [retargeted replaceBytesInRange:range
-                                  withBytes:replacement
-                                     length:sizeof(replacement) - 1];
+                                  withBytes:replacement.bytes
+                                     length:replacement.length];
             if (KRWNeedsLegacyMPSDialectVersion() &&
                 retargeted.length > 0x1b) {
                 uint8_t *bytes = retargeted.mutableBytes;
@@ -111,15 +141,18 @@ static NSString *KRWSysctlString(const char *name) {
 static BOOL KRWNeedsH12CloneTransport(void) {
     NSString *machine = KRWSysctlString("hw.machine");
     NSString *build = KRWSysctlString("kern.osversion");
-    // A13 H12 targets need the compiler-clone route: the direct precompiled
-    // loader rejects their carrier at program create.
-    return ([machine isEqualToString:@"iPhone12,1"] &&
-            [build isEqualToString:@"24B156"]) ||
-        ([machine isEqualToString:@"iPhone12,3"] &&
-         [build isEqualToString:@"24B156"]) ||
-        ([machine isEqualToString:@"iPhone12,8"] &&
-         ([build isEqualToString:@"24A446"] ||
-          [build isEqualToString:@"24B156"]));
+    // A13 H12 targets need the compiler-clone route on 27.2.x: the direct
+    // precompiled loader rejects their carrier at program create. Any other
+    // device that gets the same rejection (error 57) switches to this route
+    // at its first load; see loadModelData:.
+    //
+    // iPhone12,8 on 24A446 used to be listed here. Its static profile was
+    // never run on a device (its HOST_VM_INFO64 data address was 0x8000 off
+    // the kernelcache's own table), and iPhone12,1 on the same build, with
+    // the same chip and byte-identical driver code, gets through krw_init on
+    // the direct route, while the SE kept panicking on this one.
+    return ([machine hasPrefix:@"iPhone12,"] &&
+            [build isEqualToString:@"24B156"]);
 }
 
 static BOOL KRWNeedsLegacyMPSDialectVersion(void) {
@@ -451,6 +484,7 @@ static BOOL KRWDirectLoadClonedModel(
     unsigned int _qos;
     NSUInteger _sequence;
     BOOL _useH12CloneTransport;
+    BOOL _cloneFallbackTried;
     BOOL _stopReadRetriesAfterObservedStore;
     BOOL _started;
 }
@@ -902,12 +936,12 @@ static BOOL KRWDirectLoadClonedModel(
     }
 
     NSDictionary *architectureOptions = @{
-        @"TargetArchitecture": @"h12",
+        @"TargetArchitecture": KRWCloneArchitecture(),
         @"UseExtendedMachoFormat": @YES,
     };
     NSDictionary *compilerPlist = @{
         @"all": architectureOptions,
-        @"h12": architectureOptions,
+        KRWCloneArchitecture(): architectureOptions,
     };
     NSData *compilerData = [NSPropertyListSerialization
         dataWithPropertyList:compilerPlist
@@ -919,7 +953,7 @@ static BOOL KRWDirectLoadClonedModel(
     NSURL *mlirURL = [packageURL
         URLByAppendingPathComponent:@"main_ANE_region_0_0.bc.mlir"];
     NSURL *carrierURL = [packageURL
-        URLByAppendingPathComponent:@"carrier.H12.espresso.hwx"];
+        URLByAppendingPathComponent:KRWCloneCarrierName()];
     BOOL packageReady = compilerData && mlirData &&
         [compilerData writeToURL:compilerURL
                          options:NSDataWritingAtomic error:&setupError] &&
@@ -952,7 +986,7 @@ static BOOL KRWDirectLoadClonedModel(
         @"kANEFModelType": @"kANEFModelANECIR",
         @"kANEFCompilerOptionsFilenameKey": @"compiler_options.plist",
         @"kANEFNetPlistFilenameKey": @"main_ANE_region_0_0.bc.mlir",
-        @"kANEFTargetArchitectureKey": @"h12",
+        @"kANEFTargetArchitectureKey": KRWCloneArchitecture(),
         @"kANEFRetainModelsWithoutSourceURLKey": @YES,
     };
     NSError *compileError = nil;
@@ -983,7 +1017,7 @@ static BOOL KRWDirectLoadClonedModel(
     NSString *cloneDirectory =
         [compiledInput stringByDeletingLastPathComponent];
     NSString *clonedCarrierPath = [cloneDirectory
-        stringByAppendingPathComponent:@"carrier.H12.espresso.hwx"];
+        stringByAppendingPathComponent:KRWCloneCarrierName()];
     NSURL *clonedCarrierURL =
         [NSURL fileURLWithPath:clonedCarrierPath isDirectory:NO];
     NSString *loadKey = [NSString stringWithFormat:
@@ -1231,6 +1265,39 @@ static BOOL KRWDirectLoadClonedModel(
                     (unsigned long)(attempt + 1),
                     (unsigned int)(KRWLoadRetryDelayUS / 1000)]);
                 usleep(KRWLoadRetryDelayUS);
+            }
+            // "Program load failed - operation not permitted (check
+            // entitlements)", code 57, is aned refusing a precompiled model
+            // handed over directly. It was reported on iPhone13,2 and
+            // iPhone15,4 with 24B156, both AppleH11ANEInterface devices like
+            // the A13 ones that already need the clone route there. Switch
+            // this session to the clone route once and repeat the load.
+            if (!loaded && !caught && !_cloneFallbackTried &&
+                [loadError.domain isEqualToString:
+                    @"com.apple.appleneuralengine"] &&
+                loadError.code == 57) {
+                _cloneFallbackTried = YES;
+                if ([(id)_modelClass respondsToSelector:
+                        NSSelectorFromString(@"modelAtURL:key:mpsConstants:")] &&
+                    [_client respondsToSelector:NSSelectorFromString(
+                        @"compileModel:options:qos:error:")] &&
+                    [_client respondsToSelector:NSSelectorFromString(
+                        @"connectionForLoadingModel:options:")] &&
+                    KRWH12CloneMLIR()) {
+                    KRWAppendLoadJournal([NSString stringWithFormat:
+                        @"TRANSPORT_SWITCH seq=%lu tag=%@ reason=error-57 "
+                        @"mode=compiler-clone arch=%@",
+                        (unsigned long)_sequence, tag,
+                        KRWCloneArchitecture()]);
+                    for (id object in @[url, model, options, data]) {
+                        KRWRemoveHeldObject(_heldObjects, object);
+                    }
+                    [[NSFileManager defaultManager] removeItemAtURL:url
+                                                               error:nil];
+                    _useH12CloneTransport = YES;
+                    return [self loadH12ClonedModelData:data tag:tag
+                                                 error:error];
+                }
             }
             uint64_t loadEnded = mach_continuous_time();
             static mach_timebase_info_data_t timebase;

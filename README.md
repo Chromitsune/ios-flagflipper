@@ -2,9 +2,10 @@
 
 > **Community fork:** This repository is a fork of
 > [RomashkaTea/ios-flagflipper](https://github.com/RomashkaTea/ios-flagflipper),
-> targeting the **iPhone 17 (`iPhone18,1`) on iOS 27.2.1** (builds 24B119 and
-> 24B156), with iOS 27.2.1 Terminus KRW reliability fixes and a dedicated
-> **Presets** tab for Solarium/Liquid Glass experiments.
+> built for the **iPhone 17 (`iPhone18,1`) on iOS 27.2.1** (builds 24B119 and
+> 24B156); **untested on other devices**. Includes iOS 27.2.1 Terminus KRW
+> reliability fixes and a dedicated **Presets** tab for Solarium/Liquid Glass
+> experiments.
 
 FlagFlipper gives you a searchable view of Apple's on-device feature flags. You
 can inspect the flags defined by iOS, see which ones have an override, and force

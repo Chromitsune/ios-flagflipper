@@ -57,6 +57,34 @@ private struct AccessStatusRows: View {
   }
 }
 
+private struct FlagSearchField: View {
+  let prompt: String
+  @Binding var text: String
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass")
+        .foregroundStyle(.secondary)
+      TextField(prompt, text: $text)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .submitLabel(.search)
+      if !text.isEmpty {
+        Button("Clear search", systemImage: "xmark.circle.fill") { text = "" }
+          .labelStyle(.iconOnly)
+          .foregroundStyle(.secondary)
+          .buttonStyle(.plain)
+      }
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 9)
+    .background(
+      Color(.tertiarySystemFill),
+      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+    )
+  }
+}
+
 private struct FlagsView: View {
   @ObservedObject var store: FlagStore
   @ObservedObject private var access = AccessController.shared
@@ -73,24 +101,30 @@ private struct FlagsView: View {
   }
 
   var body: some View {
-    List {
-      Section {
-        AccessStatusRows(store: store)
-        Toggle("Show forced values only", isOn: $changedOnly)
-      } header: {
-        Text("FlagFlipper")
-      } footer: {
-        Text("System definitions: \(store.liveDomainCount) live domains. An unspecified default is not an effective-state reading.")
-      }
+    VStack(spacing: 0) {
+      FlagSearchField(prompt: "Search flags or domains", text: $search)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
 
-      Section("Flags (\(visible.count))") {
-        ForEach(visible) { record in
-          flagRow(record)
+      List {
+        Section {
+          AccessStatusRows(store: store)
+          Toggle("Show forced values only", isOn: $changedOnly)
+        } header: {
+          Text("FlagFlipper")
+        } footer: {
+          Text("System definitions: \(store.liveDomainCount) live domains. An unspecified default is not an effective-state reading.")
+        }
+
+        Section("Flags (\(visible.count))") {
+          ForEach(visible) { record in
+            flagRow(record)
+          }
         }
       }
     }
     .navigationTitle("FlagFlipper")
-    .searchable(text: $search, prompt: "Flag or domain")
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         Button("Add Flag", systemImage: "plus") { showingAddFlag = true }
@@ -210,36 +244,42 @@ private struct PresetsView: View {
   }
 
   var body: some View {
-    List {
-      Section {
-        AccessStatusRows(store: store)
-      } header: {
-        Text("Access")
-      } footer: {
-        Text("Apply one preset at a time and reboot. Revert removes only that preset's overrides. Search here by preset, flag, domain, or category; search in the Flags tab to inspect individual flags.")
-      }
+    VStack(spacing: 0) {
+      FlagSearchField(prompt: "Search presets, flags, or categories", text: $search)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
 
-      ForEach(FlagPresetCategory.allCases, id: \.self) { category in
-        let presets = matchingPresets.filter { $0.category == category }
-        if !presets.isEmpty {
-          Section(category.rawValue) {
-            ForEach(presets) { preset in
-              presetRow(preset)
+      List {
+        Section {
+          AccessStatusRows(store: store)
+        } header: {
+          Text("Access")
+        } footer: {
+          Text("Apply one preset at a time and reboot. Revert removes only that preset's overrides. Search here by preset, flag, domain, or category; search in the Flags tab to inspect individual flags.")
+        }
+
+        ForEach(FlagPresetCategory.allCases, id: \.self) { category in
+          let presets = matchingPresets.filter { $0.category == category }
+          if !presets.isEmpty {
+            Section(category.rawValue) {
+              ForEach(presets) { preset in
+                presetRow(preset)
+              }
             }
           }
         }
-      }
 
-      if !trimmedSearch.isEmpty && matchingPresets.isEmpty {
-        Section {
-          Text("No presets or flags match “\(trimmedSearch)”.")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+        if !trimmedSearch.isEmpty && matchingPresets.isEmpty {
+          Section {
+            Text("No presets or flags match “\(trimmedSearch)”.")
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+          }
         }
       }
     }
     .navigationTitle("Presets")
-    .searchable(text: $search, prompt: "Preset, flag, or category")
     .onChange(of: search) { _, _ in
       expandedPresets.removeAll()
       collapsedPresets.removeAll()

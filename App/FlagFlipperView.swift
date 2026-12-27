@@ -146,11 +146,67 @@ private struct PresetsView: View {
   @ObservedObject var store: FlagStore
   @ObservedObject private var access = AccessController.shared
   @State private var pendingPreset: PendingPreset?
+  @State private var search = ""
+  @State private var expandedPresets: Set<String> = []
+  @State private var collapsedPresets: Set<String> = []
 
   private var overrides: [FlagID: OverrideState] {
     var result: [FlagID: OverrideState] = [:]
     for record in store.records { result[record.key] = record.override }
     return result
+  }
+
+  private var trimmedSearch: String {
+    search.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private var matchingPresets: [FlagPreset] {
+    let query = trimmedSearch
+    return FlagPreset.catalog.filter { matches($0, query: query) }
+  }
+
+  private func matchesMetadata(_ preset: FlagPreset, query: String) -> Bool {
+    preset.title.localizedCaseInsensitiveContains(query)
+      || preset.summary.localizedCaseInsensitiveContains(query)
+      || preset.category.rawValue.localizedCaseInsensitiveContains(query)
+      || preset.risk.rawValue.localizedCaseInsensitiveContains(query)
+  }
+
+  private func matchesEntry(_ entry: FlagPresetEntry, query: String) -> Bool {
+    entry.domain.localizedCaseInsensitiveContains(query)
+      || entry.name.localizedCaseInsensitiveContains(query)
+      || "\(entry.domain)/\(entry.name)".localizedCaseInsensitiveContains(query)
+  }
+
+  private func matches(_ preset: FlagPreset, query: String) -> Bool {
+    query.isEmpty || matchesMetadata(preset, query: query)
+      || preset.entries.contains { matchesEntry($0, query: query) }
+  }
+
+  // When a search only matches flags inside a preset, open its flag list so the
+  // matching entries are visible without an extra tap.
+  private func showsMatchingFlags(_ preset: FlagPreset) -> Bool {
+    let query = trimmedSearch
+    guard !query.isEmpty, !matchesMetadata(preset, query: query) else { return false }
+    return preset.entries.contains { matchesEntry($0, query: query) }
+  }
+
+  private func expansion(_ preset: FlagPreset) -> Binding<Bool> {
+    Binding(
+      get: {
+        if expandedPresets.contains(preset.id) { return true }
+        if collapsedPresets.contains(preset.id) { return false }
+        return showsMatchingFlags(preset)
+      },
+      set: { isExpanded in
+        if isExpanded {
+          expandedPresets.insert(preset.id)
+          collapsedPresets.remove(preset.id)
+        } else {
+          expandedPresets.remove(preset.id)
+          collapsedPresets.insert(preset.id)
+        }
+      })
   }
 
   var body: some View {
@@ -160,11 +216,11 @@ private struct PresetsView: View {
       } header: {
         Text("Access")
       } footer: {
-        Text("Apply one preset at a time and reboot. Revert removes only that preset's overrides. Search Solarium, Glass, or Legacy in the Flags tab to inspect related flags.")
+        Text("Apply one preset at a time and reboot. Revert removes only that preset's overrides. Search here by preset, flag, domain, or category; search in the Flags tab to inspect individual flags.")
       }
 
       ForEach(FlagPresetCategory.allCases, id: \.self) { category in
-        let presets = FlagPreset.catalog.filter { $0.category == category }
+        let presets = matchingPresets.filter { $0.category == category }
         if !presets.isEmpty {
           Section(category.rawValue) {
             ForEach(presets) { preset in
@@ -173,8 +229,21 @@ private struct PresetsView: View {
           }
         }
       }
+
+      if !trimmedSearch.isEmpty && matchingPresets.isEmpty {
+        Section {
+          Text("No presets or flags match “\(trimmedSearch)”.")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+        }
+      }
     }
     .navigationTitle("Presets")
+    .searchable(text: $search, prompt: "Preset, flag, or category")
+    .onChange(of: search) { _, _ in
+      expandedPresets.removeAll()
+      collapsedPresets.removeAll()
+    }
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         Button("Refresh", systemImage: "arrow.clockwise") { store.refresh() }
@@ -240,7 +309,7 @@ private struct PresetsView: View {
         Text(presetStatus(preset)).font(.caption2).foregroundStyle(.secondary)
       }
       .disabled(!access.isReady || store.isBusy || store.needsOwnershipRepair)
-      DisclosureGroup("Flags (\(preset.entries.count))") {
+      DisclosureGroup("Flags (\(preset.entries.count))", isExpanded: expansion(preset)) {
         VStack(alignment: .leading, spacing: 8) {
           ForEach(preset.entries, id: \.self) { entry in
             HStack(alignment: .top, spacing: 8) {

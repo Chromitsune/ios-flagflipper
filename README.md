@@ -95,7 +95,9 @@ design. The verified four-flag combo is:
 - `Mail/SolariumSearch` — Force Off
 
 The **Presets** tab contains grouped test presets, each with a risk badge and
-an expandable list of target vs. current flag states:
+an expandable list of target vs. current flag states. Its search bar filters
+presets by title, category, risk, domain, or flag name, and opens the matching
+flags when only a flag inside a preset matches:
 
 - **Solarium Tests** — *SwiftUI Solarium Only*, *Solarium Companion Trio*,
   *Solarium Off — Verified Combo*, and *Liquid Glass — Full Off*. The first two
